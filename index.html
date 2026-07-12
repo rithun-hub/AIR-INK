@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/AIR-INK/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AIRINK - AI Holographic Air Drawing Studio</title>
+    <!-- Google Fonts: Orbitron (futuristic) & Inter (clean UI) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Orbitron:wght@400;500;700;900&family=Outfit:wght@200;300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- MediaPipe Hands & Camera Utils -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script type="module" crossorigin src="/AIR-INK/assets/index-C5YarMwN.js"></script>
+    <link rel="stylesheet" crossorigin href="/AIR-INK/assets/index-EwnfUfnB.css">
+  </head>
+  <body>
+    <!-- Startup Cinematic Intro Screen -->
+    <div id="intro-screen">
+      <div id="intro-particles"></div>
+      <div id="intro-ring-container">
+        <div id="intro-ring"></div>
+        <div id="intro-pulse"></div>
+      </div>
+      <div id="intro-brand">
+        <h1 class="glow-text">AIRINK</h1>
+        <div class="subtitle">HOLOGRAPHIC AI GRAPHICS SYSTEM</div>
+      </div>
+      <div id="intro-prompt">INTERFACING NEURAL NETWORKS...</div>
+    </div>
+
+    <!-- Main OS Workspace -->
+    <div id="workspace">
+      <!-- Background Video Stream (mirrored, blurred, transparent) -->
+      <video id="webcam" autoplay playsinline muted></video>
+      <div id="camera-overlay"></div>
+
+      <!-- Layered Canvas System -->
+      <canvas id="webgl-canvas"></canvas> <!-- 3D Space -->
+      <canvas id="drawing-canvas"></canvas> <!-- 2D Drawing Lines -->
+      <canvas id="hud-canvas"></canvas> <!-- Hand landmarks + gestures HUD -->
+
+      <!-- HUD Dashboard UI -->
+      <div id="hud-container">
+        <!-- Top Status Bar -->
+        <header id="hud-header">
+          <div class="system-status">
+            <span class="status-indicator online"></span>
+            <span class="system-title">AIRINK OS v2.4.0</span>
+          </div>
+          <div id="gesture-hud">
+            GESTURE STATE: <span id="gesture-name" class="highlight">INITIALIZING AI</span>
+          </div>
+          <div class="perf-stats">
+            <span>FPS: <span id="fps-counter" class="highlight">60</span></span>
+            <span>HANDS: <span id="hands-counter" class="highlight">0</span></span>
+          </div>
+        </header>
+
+        <!-- Right Side: Brushes and Brush Settings Panel -->
+        <aside id="brush-panel" class="floating-panel">
+          <div class="panel-header">
+            <h3><i data-lucide="brush"></i> BRUSH ENGINE</h3>
+          </div>
+          <div class="panel-content">
+            <div class="brush-selector-grid">
+              <button class="brush-btn active" data-brush="laser">
+                <i data-lucide="zap"></i> Laser
+              </button>
+              <button class="brush-btn" data-brush="neon">
+                <i data-lucide="sparkles"></i> Neon Tube
+              </button>
+              <button class="brush-btn" data-brush="fire">
+                <i data-lucide="flame"></i> Solar Fire
+              </button>
+              <button class="brush-btn" data-brush="galaxy">
+                <i data-lucide="orbit"></i> Galaxy
+              </button>
+              <button class="brush-btn" data-brush="lightning">
+                <i data-lucide="bolt"></i> Lightning
+              </button>
+              <button class="brush-btn" data-brush="rainbow">
+                <i data-lucide="palette"></i> Rainbow
+              </button>
+              <button class="brush-btn" data-brush="cyber">
+                <i data-lucide="cpu"></i> Cyber Ribbon
+              </button>
+              <button class="brush-btn" data-brush="water">
+                <i data-lucide="droplet"></i> Fluid Flow
+              </button>
+            </div>
+
+            <div class="panel-section">
+              <label>Brush Size (<span id="brush-size-val">12px</span>)</label>
+              <input type="range" id="brush-size" min="1" max="100" value="12">
+            </div>
+
+            <div class="panel-section">
+              <label>Glow Intensity (<span id="brush-glow-val">1.5</span>)</label>
+              <input type="range" id="brush-glow" min="0" max="5" step="0.1" value="1.5">
+            </div>
+
+            <div class="panel-section">
+              <label>Physics Gravity</label>
+              <div class="toggle-switch">
+                <input type="checkbox" id="physics-toggle">
+                <label for="physics-toggle"></label>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Left Side: Canvas Manager & AI Helper -->
+        <aside id="left-panels">
+          <!-- Layers Card -->
+          <div id="layers-panel" class="floating-panel">
+            <div class="panel-header">
+              <h3><i data-lucide="layers"></i> LAYER STACK</h3>
+              <button id="add-layer-btn" class="icon-btn"><i data-lucide="plus"></i></button>
+            </div>
+            <div class="panel-content">
+              <ul id="layer-list">
+                <!-- Layers added dynamically -->
+              </ul>
+            </div>
+          </div>
+
+          <!-- AI Recognition Panel -->
+          <div id="ai-panel" class="floating-panel">
+            <div class="panel-header">
+              <h3><i data-lucide="bot"></i> AI CO-PILOT</h3>
+            </div>
+            <div class="panel-content">
+              <div class="ai-mode-row">
+                <span>Shape Recognition</span>
+                <div class="toggle-switch">
+                  <input type="checkbox" id="ai-shape-toggle" checked>
+                  <label for="ai-shape-toggle"></label>
+                </div>
+              </div>
+              <div class="ai-mode-row">
+                <span>Handwriting OCR</span>
+                <div class="toggle-switch">
+                  <input type="checkbox" id="ai-ocr-toggle">
+                  <label for="ai-ocr-toggle"></label>
+                </div>
+              </div>
+              <div class="ocr-output-box">
+                <div class="box-label">Recognized Text:</div>
+                <div id="ocr-text-result" class="ocr-placeholder">Draw letters to begin recognition</div>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Floating Bottom Quick Toolbar -->
+        <nav id="quick-toolbar">
+          <button class="toolbar-btn" id="btn-undo" title="Undo (Close Fist)">
+            <i data-lucide="undo-2"></i>
+          </button>
+          <button class="toolbar-btn" id="btn-redo" title="Redo (Thumbs Up)">
+            <i data-lucide="redo-2"></i>
+          </button>
+          <button class="toolbar-btn divider"></button>
+          <button class="toolbar-btn" id="btn-grid" title="Toggle Grid">
+            <i data-lucide="grid-3x3"></i>
+          </button>
+          <button class="toolbar-btn" id="btn-3d" title="Toggle 3D Hologram Mode">
+            <i data-lucide="box"></i>
+          </button>
+          <button class="toolbar-btn" id="btn-mirror" title="Mirror Canvas">
+            <i data-lucide="arrow-left-right"></i>
+          </button>
+          <button class="toolbar-btn divider"></button>
+          <button class="toolbar-btn" id="btn-screenshot" title="Capture (Peace Sign)">
+            <i data-lucide="camera"></i>
+          </button>
+          <button class="toolbar-btn" id="btn-clear" title="Clear Canvas (Palms Up)">
+            <i data-lucide="trash-2"></i>
+          </button>
+          <button class="toolbar-btn" id="btn-save" title="Export Project (OK Sign)">
+            <i data-lucide="download"></i>
+          </button>
+          <button class="toolbar-btn divider"></button>
+          <button class="toolbar-btn" id="btn-audio" title="Mute/Unmute Audio">
+            <i data-lucide="volume-2"></i>
+          </button>
+        </nav>
+
+        <!-- Color Palette Picker (Top Left Overlay) -->
+        <div id="color-picker-overlay" class="glass-card">
+          <div class="color-presets">
+            <div class="color-dot active" style="background: #00f3ff;" data-color="#00f3ff"></div>
+            <div class="color-dot" style="background: #d946ef;" data-color="#d946ef"></div>
+            <div class="color-dot" style="background: #10b981;" data-color="#10b981"></div>
+            <div class="color-dot" style="background: #eab308;" data-color="#eab308"></div>
+            <div class="color-dot" style="background: #ef4444;" data-color="#ef4444"></div>
+            <div class="color-dot rainbow-dot" data-color="rainbow"></div>
+          </div>
+          <input type="color" id="custom-color-picker" value="#00f3ff">
+        </div>
+
+        <!-- Mini Map Overlay (Bottom Right) -->
+        <div id="minimap-container" class="glass-card">
+          <canvas id="minimap-canvas"></canvas>
+          <div class="minimap-label">HOLOGRAPHIC SCANNER</div>
+        </div>
+
+        <!-- Gesture Guide Overlay (Center HUD warning or instruction) -->
+        <div id="alert-toast" class="glass-card hidden">
+          <span id="toast-message">GESTURE DETECTED</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Root Javascript Loader -->
+  </body>
+</html>
