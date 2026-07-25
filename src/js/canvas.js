@@ -30,11 +30,8 @@ export class CanvasController {
     ];
     this.activeLayerId = 2;
 
-    // Drawing state
-    this.isDrawing = false;
-    this.currentStroke = null;
-    
-    // Particles System
+    // Drawing state (Multi-pen support for multi-finger and dual-hand air drawing)
+    this.activeStrokes = new Map();
     this.particles = [];
     
     // Setup and listen
@@ -43,6 +40,10 @@ export class CanvasController {
 
     // Start physics animation tick
     this.animate();
+  }
+
+  get isDrawing() {
+    return this.activeStrokes.size > 0;
   }
 
   resizeCanvas() {
@@ -55,41 +56,47 @@ export class CanvasController {
     return this.layers.find(l => l.id === this.activeLayerId);
   }
 
-  startStroke(x, y, z) {
-    if (this.isDrawing) return;
+  startStroke(x, y, z = 0, penId = 'default') {
     const activeLayer = this.getActiveLayer();
     if (!activeLayer || activeLayer.locked || !activeLayer.visible) return;
 
-    this.isDrawing = true;
-    
+    if (this.activeStrokes.has(penId)) return;
+
     // Map screen coordinates back through viewport transforms
     const worldPoint = this.screenToWorld(x, y);
 
-    this.currentStroke = {
+    const stroke = {
+      penId,
       points: [worldPoint],
-      color: this.currentColor === 'rainbow' ? '#ff0000' : this.currentColor,
+      color: this.currentColor === 'rainbow' ? `hsl(${(Date.now() / 10) % 360}, 100%, 60%)` : this.currentColor,
       size: this.brushSize,
       glow: this.glowIntensity,
       style: this.brushStyle,
       depths: [z || 0]
     };
     
-    activeLayer.strokes.push(this.currentStroke);
+    this.activeStrokes.set(penId, stroke);
+    activeLayer.strokes.push(stroke);
     Synth.startLaser();
   }
 
-  drawStroke(x, y, z) {
-    if (!this.isDrawing || !this.currentStroke) return;
+  drawStroke(x, y, z = 0, penId = 'default') {
+    let stroke = this.activeStrokes.get(penId);
+    if (!stroke) {
+      this.startStroke(x, y, z, penId);
+      stroke = this.activeStrokes.get(penId);
+      if (!stroke) return;
+    }
     
     const worldPoint = this.screenToWorld(x, y);
-    const lastPoint = this.currentStroke.points[this.currentStroke.points.length - 1];
+    const lastPoint = stroke.points[stroke.points.length - 1];
     
-    // Prevent duplicate entries
+    // Low-threshold distance for high responsiveness in handwriting
     const dist = Math.hypot(worldPoint.x - lastPoint.x, worldPoint.y - lastPoint.y);
-    if (dist < 2) return;
+    if (dist < 1.0) return;
 
-    this.currentStroke.points.push(worldPoint);
-    this.currentStroke.depths.push(z || 0);
+    stroke.points.push(worldPoint);
+    stroke.depths.push(z || 0);
 
     // Audio velocity synthesis
     Synth.updateLaser(dist / 30);
@@ -100,11 +107,19 @@ export class CanvasController {
     this.draw();
   }
 
-  endStroke() {
-    if (!this.isDrawing) return;
-    this.isDrawing = false;
-    this.currentStroke = null;
-    Synth.stopLaser();
+  endStroke(penId = null) {
+    if (penId === null) {
+      // End all active strokes
+      this.activeStrokes.clear();
+      Synth.stopLaser();
+    } else {
+      if (this.activeStrokes.has(penId)) {
+        this.activeStrokes.delete(penId);
+        if (this.activeStrokes.size === 0) {
+          Synth.stopLaser();
+        }
+      }
+    }
   }
 
   eraseAt(x, y, radius = 40) {

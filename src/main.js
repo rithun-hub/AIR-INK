@@ -77,12 +77,11 @@ class AirInkApp {
     this.gestureCtrl = new GestureController(video, hudCanvas);
 
     // Wire up events
-    this.gestureCtrl.onDrawStroke = (x, y, z) => {
-      this.canvasCtrl.startStroke(x, y, z);
-      this.canvasCtrl.drawStroke(x, y, z);
+    this.gestureCtrl.onDrawStroke = (x, y, z, penId = 'default') => {
+      this.canvasCtrl.drawStroke(x, y, z, penId);
     };
 
-    this.gestureCtrl.onDrawingEnd = () => {
+    this.gestureCtrl.onDrawingEnd = (penId = null) => {
       // Run AI enhancements on end of stroke
       const activeLayer = this.canvasCtrl.getActiveLayer();
       if (activeLayer && this.canvasCtrl.isDrawing) {
@@ -104,7 +103,7 @@ class AirInkApp {
         }
       }
 
-      this.canvasCtrl.endStroke();
+      this.canvasCtrl.endStroke(penId);
       // Sync layers data to 3D grid line objects
       this.threeCtrl.syncStrokesTo3D(this.canvasCtrl.layers);
     };
@@ -155,4 +154,5 @@ class AirInkApp {
 
 // Instantiate and start
 const app = new AirInkApp();
+window.app = app;
 window.addEventListener('DOMContentLoaded', () => app.init());

@@ -19,15 +19,17 @@ export class GestureController {
     this.clearAccumulator = 0;
     this.clearTriggerTime = 2000; // 2 seconds
 
-    // Double exponential smoothing factor
-    this.smoothingAlpha = 0.35; 
+    // Low-latency exponential smoothing factor (0.65 for fast responsive handwriting)
+    this.smoothingAlpha = 0.65;
+    this.multiFingerMode = true; // Toggle for multi-finger / dual hand drawing
 
     // Callback listeners
     this.onGestureChange = null;
-    this.onDrawStroke = null;
-    this.onDrawingEnd = null;
+    this.onDrawStroke = null; // (x, y, z, penId)
+    this.onDrawingEnd = null; // (penId)
     this.onAction = null; // general actions like screenshot, clear, save, undo, redo
     this.onPanZoom = null; // zoom, rotate, pan
+    this.activePenIds = new Set();
   }
 
   async start() {
@@ -42,13 +44,13 @@ export class GestureController {
     this.hands.setOptions({
       maxNumHands: 2,
       modelComplexity: 1,
-      minDetectionConfidence: 0.75,
-      minTrackingConfidence: 0.75
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.65
     });
 
     this.hands.onResults((results) => this.processHands(results));
 
-    // Start camera stream
+    // Start camera stream with HD resolution
     const camera = new Camera(this.video, {
       onFrame: async () => {
         await this.hands.send({ image: this.video });
@@ -74,7 +76,8 @@ export class GestureController {
       if (this.activeGestures.right !== 'none' || this.activeGestures.left !== 'none') {
         this.activeGestures = { left: 'none', right: 'none' };
         if (this.onGestureChange) this.onGestureChange(this.activeGestures);
-        if (this.onDrawingEnd) this.onDrawingEnd();
+        if (this.onDrawingEnd) this.onDrawingEnd(null);
+        this.activePenIds.clear();
       }
       return;
     }
@@ -84,19 +87,19 @@ export class GestureController {
     // Parse each hand
     results.multiHandLandmarks.forEach((landmarks, index) => {
       const classification = results.multiHandedness[index];
-      // Since video is mirrored, MediaPipe labels left/right opposite or we adjust
       const label = classification.label.toLowerCase(); // 'left' or 'right'
       
-      const smoothedLandmarks = this.smoothLandmarks(label, landmarks);
+      const smoothedLandmarks = this.smoothLandmarks(label + '_' + index, landmarks);
       const gesture = this.detectGesture(smoothedLandmarks, label);
 
       this.handsData.push({
         label,
+        handIndex: index,
         landmarks: smoothedLandmarks,
         gesture
       });
 
-      // Render futuristic holographic skeleton
+      // Render holographic skeleton
       this.drawHolographicHand(smoothedLandmarks, gesture, label);
     });
 
@@ -109,13 +112,13 @@ export class GestureController {
   }
 
   // Double Exponential Jitter Reduction Filter
-  smoothLandmarks(label, landmarks) {
-    if (!this.smoothedPositions[label]) {
-      this.smoothedPositions[label] = landmarks.map(p => ({ x: p.x, y: p.y, z: p.z }));
+  smoothLandmarks(key, landmarks) {
+    if (!this.smoothedPositions[key]) {
+      this.smoothedPositions[key] = landmarks.map(p => ({ x: p.x, y: p.y, z: p.z }));
       return landmarks;
     }
 
-    const prev = this.smoothedPositions[label];
+    const prev = this.smoothedPositions[key];
     const smoothed = landmarks.map((curr, i) => {
       const px = prev[i].x;
       const py = prev[i].y;
@@ -133,68 +136,56 @@ export class GestureController {
   }
 
   detectGesture(lm, label) {
-    // Determine which fingers are extended
-    // y-coordinates are 0 at top and 1 at bottom, so lower y means higher on screen
-    const isIndexUp = lm[8].y < lm[6].y - 0.02;
-    const isMiddleUp = lm[12].y < lm[10].y - 0.02;
-    const isRingUp = lm[16].y < lm[14].y - 0.02;
-    const isPinkyUp = lm[20].y < lm[18].y - 0.02;
+    // Check extended fingers
+    const isIndexUp = lm[8].y < lm[6].y - 0.015;
+    const isMiddleUp = lm[12].y < lm[10].y - 0.015;
+    const isRingUp = lm[16].y < lm[14].y - 0.015;
+    const isPinkyUp = lm[20].y < lm[18].y - 0.015;
+    const isThumbUp = lm[4].y < lm[2].y - 0.015;
 
-    // Thumb extended check
-    const thumbIndexDistance = this.getDistance(lm[4], lm[5]);
-    const isThumbUp = lm[4].y < lm[2].y - 0.02;
-
-    // Distances between key tips
     const thumbIndexTipDist = this.getDistance(lm[4], lm[8]);
     const indexMiddleTipDist = this.getDistance(lm[8], lm[12]);
 
-    // Gestures Recognition Rules
-    
-    // 1. Palms Up / Clear (All fingers extended, palm facing forward roughly)
     const allFingersUp = isIndexUp && isMiddleUp && isRingUp && isPinkyUp;
+    const allFingersDown = !isIndexUp && !isMiddleUp && !isRingUp && !isPinkyUp;
+
+    // 1. Clear Palm (All fingers up + spread thumb)
     if (allFingersUp && thumbIndexTipDist > 0.08) {
       return 'clear_palm';
     }
 
-    // 2. Closed Fist / Undo (All fingers down/curled)
-    const allFingersDown = !isIndexUp && !isMiddleUp && !isRingUp && !isPinkyUp;
+    // 2. Closed Fist / Undo
     if (allFingersDown) {
       return 'fist';
     }
 
-    // 3. Thumbs Up / Redo (Thumb up, all other fingers down)
+    // 3. Thumbs Up / Redo
     if (isThumbUp && allFingersDown) {
       return 'thumbs_up';
     }
 
-    // 4. OK Gesture / Save (Thumb & Index tips touch, Middle/Ring/Pinky extended)
+    // 4. OK Gesture / Save
     if (thumbIndexTipDist < 0.03 && isMiddleUp && isRingUp && isPinkyUp) {
       return 'save_ok';
     }
 
-    // 5. Peace Sign / Screenshot (Index & Middle extended & separated, others down)
+    // 5. Peace Sign / Screenshot
     if (isIndexUp && isMiddleUp && !isRingUp && !isPinkyUp && indexMiddleTipDist > 0.04) {
       return 'screenshot_peace';
     }
 
-    // 6. Air Eraser (Index and Middle extended and touching)
-    if (isIndexUp && isMiddleUp && !isRingUp && !isPinkyUp && indexMiddleTipDist < 0.025) {
+    // 6. Air Eraser / Rubbing Eraser (Index and Middle extended & close, or 3+ fingers extended)
+    if ((isIndexUp && isMiddleUp && !isRingUp && indexMiddleTipDist < 0.025) || (isIndexUp && isMiddleUp && isRingUp && !isPinkyUp)) {
       return 'eraser';
     }
 
-    // 7. Pinch (Thumb & Index tips touch, others closed)
+    // 7. Pinch
     if (thumbIndexTipDist < 0.035 && !isMiddleUp && !isRingUp && !isPinkyUp) {
       return 'pinch';
     }
 
-    // 8. Pan (Index and Middle fingers parallel and extended together, others closed)
-    if (isIndexUp && isMiddleUp && !isRingUp && !isPinkyUp && indexMiddleTipDist < 0.03) {
-      // Differs from eraser by indexMiddleTipDist slightly, but can map to pan or erase depending on modes
-      return 'pan_drag';
-    }
-
-    // 9. Draw (Only Index finger is extended upward)
-    if (isIndexUp && !isMiddleUp && !isRingUp && !isPinkyUp) {
+    // 8. Draw Mode (Index extended, or any finger pointing up)
+    if (isIndexUp || isMiddleUp || isRingUp || isPinkyUp) {
       return 'draw';
     }
 
@@ -204,94 +195,52 @@ export class GestureController {
   handleMultiHandGestures() {
     if (this.handsData.length === 0) return;
 
-    let rightHand = this.handsData.find(h => h.label === 'right');
-    let leftHand = this.handsData.find(h => h.label === 'left');
+    const currentPenIds = new Set();
 
-    // Default fallback if left/right identification isn't fully accurate
-    if (!rightHand && this.handsData.length === 1) rightHand = this.handsData[0];
-    if (!leftHand && this.handsData.length === 2) {
-      leftHand = this.handsData.find(h => h !== rightHand);
-    }
+    // Process ALL hands (Dual hand support)
+    this.handsData.forEach(hand => {
+      const gesture = hand.gesture;
+      const lm = hand.landmarks;
+      const handTag = `${hand.label}_${hand.handIndex}`;
 
-    const currentLeftGesture = leftHand ? leftHand.gesture : 'none';
-    const currentRightGesture = rightHand ? rightHand.gesture : 'none';
-
-    // Broadcast gesture name changes to HUD
-    const mainGesture = rightHand ? rightHand.gesture : (leftHand ? leftHand.gesture : 'none');
-    this.updateHUDGestureName(mainGesture);
-
-    // Call gesture listeners if changed
-    if (currentLeftGesture !== this.activeGestures.left || currentRightGesture !== this.activeGestures.right) {
-      this.activeGestures = { left: currentLeftGesture, right: currentRightGesture };
-      if (this.onGestureChange) this.onGestureChange(this.activeGestures);
-    }
-
-    // Dual-hand zooms/rotations
-    if (rightHand && leftHand && rightHand.gesture === 'pinch' && leftHand.gesture === 'pinch') {
-      const rightPinch = rightHand.landmarks[8];
-      const leftPinch = leftHand.landmarks[8];
-
-      const currentDistance = this.getDistance(rightPinch, leftPinch);
-      const currentAngle = Math.atan2(rightPinch.y - leftPinch.y, rightPinch.x - leftPinch.x);
-
-      if (this.prevTwoHandDist !== undefined) {
-        const distDiff = currentDistance - this.prevTwoHandDist;
-        const angleDiff = currentAngle - this.prevTwoHandAngle;
-
-        if (this.onPanZoom) {
-          this.onPanZoom({
-            type: 'zoom_rotate',
-            zoomFactor: 1 + distDiff * 2.0,
-            angleDelta: angleDiff
-          });
-        }
-      }
-      this.prevTwoHandDist = currentDistance;
-      this.prevTwoHandAngle = currentAngle;
-      return;
-    } else {
-      this.prevTwoHandDist = undefined;
-      this.prevTwoHandAngle = undefined;
-    }
-
-    // Check Clear Canvas trigger countdown (Palms up)
-    const isClearingLeft = currentLeftGesture === 'clear_palm';
-    const isClearingRight = currentRightGesture === 'clear_palm';
-    if (isClearingRight || isClearingLeft) {
-      this.clearAccumulator += 33; // ~33ms per frame
-      if (this.clearAccumulator >= this.clearTriggerTime) {
-        this.clearAccumulator = 0;
-        if (this.onAction) this.onAction('clear');
-      } else {
-        // Draw clearing progress circle on screen
-        const handToDraw = rightHand || leftHand;
-        if (handToDraw) {
-          const wrist = this.denormalize(handToDraw.landmarks[0]);
-          this.drawProgressCircle(wrist.x, wrist.y, this.clearAccumulator / this.clearTriggerTime);
-        }
-      }
-    } else {
-      this.clearAccumulator = 0;
-    }
-
-    // Action Triggering (One-time state transition triggers)
-    if (rightHand) {
-      const gesture = rightHand.gesture;
-      const indexTip = this.denormalize(rightHand.landmarks[8]);
-      const wrist = this.denormalize(rightHand.landmarks[0]);
+      // Check extended finger tips for multi-finger pen drawing
+      const fingerTips = [
+        { id: 'index', idx: 8, isUp: lm[8].y < lm[6].y - 0.015 },
+        { id: 'middle', idx: 12, isUp: lm[12].y < lm[10].y - 0.015 },
+        { id: 'ring', idx: 16, isUp: lm[16].y < lm[14].y - 0.015 },
+        { id: 'pinky', idx: 20, isUp: lm[20].y < lm[18].y - 0.015 }
+      ];
 
       if (gesture === 'draw') {
-        if (this.onDrawStroke) this.onDrawStroke(indexTip.x, indexTip.y, rightHand.landmarks[8].z);
+        fingerTips.forEach(ft => {
+          // In single-finger pen mode, only index tip draws. In multi-finger mode, all extended fingers draw!
+          if (ft.isUp && (this.multiFingerMode || ft.id === 'index')) {
+            const penId = `${handTag}_${ft.id}`;
+            currentPenIds.add(penId);
+            const pt = this.denormalize(lm[ft.idx]);
+            if (this.onDrawStroke) {
+              this.onDrawStroke(pt.x, pt.y, lm[ft.idx].z, penId);
+            }
+          }
+        });
       } else if (gesture === 'eraser') {
-        if (this.onAction) this.onAction('erase_stroke', { x: indexTip.x, y: indexTip.y });
+        // Continuous rubbing erase at all active finger tips & palm center
+        fingerTips.forEach(ft => {
+          if (ft.isUp) {
+            const pt = this.denormalize(lm[ft.idx]);
+            if (this.onAction) this.onAction('erase_stroke', { x: pt.x, y: pt.y, radius: 45 });
+          }
+        });
+        const palmCenter = this.denormalize(lm[9]);
+        if (this.onAction) this.onAction('erase_stroke', { x: palmCenter.x, y: palmCenter.y, radius: 60 });
       } else if (gesture === 'pinch') {
-        if (this.onAction) this.onAction('drag_canvas', { x: indexTip.x, y: indexTip.y });
-      } else {
-        if (this.onDrawingEnd) this.onDrawingEnd();
+        const pt = this.denormalize(lm[8]);
+        if (this.onAction) this.onAction('drag_canvas', { x: pt.x, y: pt.y });
       }
 
-      // Action Gestures (trigger once on detection)
-      if (gesture !== this.prevGestureRight) {
+      // One-time gesture trigger events
+      const prevG = this.activeGestures[handTag];
+      if (gesture !== prevG) {
         if (gesture === 'fist') {
           if (this.onAction) this.onAction('undo');
         } else if (gesture === 'thumbs_up') {
@@ -302,8 +251,35 @@ export class GestureController {
           if (this.onAction) this.onAction('save');
         }
       }
-      this.prevGestureRight = gesture;
+      this.activeGestures[handTag] = gesture;
+    });
+
+    // Check finished strokes (fingers lifted / curled)
+    this.activePenIds.forEach(penId => {
+      if (!currentPenIds.has(penId)) {
+        if (this.onDrawingEnd) this.onDrawingEnd(penId);
+      }
+    });
+    this.activePenIds = currentPenIds;
+
+    // Check clear palm timer
+    const clearingHand = this.handsData.find(h => h.gesture === 'clear_palm');
+    if (clearingHand) {
+      this.clearAccumulator += 33;
+      if (this.clearAccumulator >= this.clearTriggerTime) {
+        this.clearAccumulator = 0;
+        if (this.onAction) this.onAction('clear');
+      } else {
+        const wrist = this.denormalize(clearingHand.landmarks[0]);
+        this.drawProgressCircle(wrist.x, wrist.y, this.clearAccumulator / this.clearTriggerTime);
+      }
+    } else {
+      this.clearAccumulator = 0;
     }
+
+    // Update HUD gesture label
+    const activeG = this.handsData[0] ? this.handsData[0].gesture : 'none';
+    this.updateHUDGestureName(activeG);
   }
 
   updateHUDGestureName(gesture) {

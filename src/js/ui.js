@@ -105,6 +105,8 @@ export class UIController {
     document.getElementById('btn-redo').addEventListener('click', () => this.triggerAction('redo'));
     
     // Toggle buttons
+    this.setupToggleButton('btn-camera-brightness', true, 'CAMERA CLEAR MODE (HIGH BRIGHTNESS)', 'CAMERA DARK HOLOGRAM MODE');
+    this.setupToggleButton('btn-multi-pen', true, 'DUAL HAND & MULTI-FINGER PEN ENGAGED', 'SINGLE FINGER PEN MODE');
     this.setupToggleButton('btn-grid', true, 'GRID ALIGNMENT ACTIVE', 'GRID OFFLINE');
     this.setupToggleButton('btn-3d', false, '3D HOLOGRAPH ENGAGED', '2D WORKSPACE');
     this.setupToggleButton('btn-mirror', false, 'MIRROR REVERSE ACTIVE', 'MIRROR STANDARD');
@@ -132,6 +134,7 @@ export class UIController {
 
   setupToggleButton(id, startActive, activeText, inactiveText) {
     const btn = document.getElementById(id);
+    if (!btn) return;
     if (startActive) btn.classList.add('active');
     
     btn.addEventListener('click', () => {
@@ -141,7 +144,22 @@ export class UIController {
       this.showToast(isActive ? activeText : inactiveText);
 
       // Unique custom action triggers
-      if (id === 'btn-3d') {
+      if (id === 'btn-camera-brightness') {
+        const webcam = document.getElementById('webcam');
+        if (webcam) {
+          if (isActive) {
+            webcam.classList.remove('dark-mode');
+            webcam.style.opacity = '0.85';
+          } else {
+            webcam.classList.add('dark-mode');
+            webcam.style.opacity = '0.25';
+          }
+        }
+      } else if (id === 'btn-multi-pen') {
+        if (window.app && window.app.gestureCtrl) {
+          window.app.gestureCtrl.multiFingerMode = isActive;
+        }
+      } else if (id === 'btn-3d') {
         this.threeCtrl.syncStrokesTo3D(this.canvasCtrl.layers);
         this.threeCtrl.toggle(isActive);
         document.getElementById('drawing-canvas').style.display = isActive ? 'none' : 'block';
@@ -150,7 +168,7 @@ export class UIController {
       } else if (id === 'btn-mirror') {
         // Toggle camera mirroring canvas element
         const stream = document.getElementById('webcam');
-        stream.style.transform = isActive ? 'scaleX(1)' : 'scaleX(-1)';
+        if (stream) stream.style.transform = isActive ? 'scaleX(1)' : 'scaleX(-1)';
       }
     });
   }
@@ -261,7 +279,7 @@ export class UIController {
     } else if (action === 'save') {
       this.exportProjectJSON();
     } else if (action === 'erase_stroke') {
-      this.canvasCtrl.eraseAt(data.x, data.y);
+      this.canvasCtrl.eraseAt(data.x, data.y, data.radius || 40);
     } else if (action === 'drag_canvas') {
       // Pinch dragging and panning can be handled directly
       // we can do pan offset updates here if required

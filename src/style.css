@@ -168,9 +168,14 @@ body {
   height: 100vh;
   object-fit: cover;
   transform: scaleX(-1); /* Mirror camera stream */
-  opacity: 0.15; /* Subdued background integration */
+  opacity: 0.85; /* Bright, crystal clear video integration */
+  transition: opacity 0.3s ease;
   z-index: 1;
   pointer-events: none;
+}
+
+#webcam.dark-mode {
+  opacity: 0.25;
 }
 
 #camera-overlay {
@@ -182,10 +187,9 @@ body {
   z-index: 2;
   pointer-events: none;
   background: 
-    radial-gradient(circle at center, transparent 30%, rgba(2, 2, 5, 0.75) 100%),
-    linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%),
-    linear-gradient(90deg, rgba(255, 0, 0, 0.03), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.03));
-  background-size: 100% 100%, 100% 4px, 6px 100%; /* Scanlines effect */
+    radial-gradient(circle at center, transparent 60%, rgba(2, 2, 5, 0.4) 100%),
+    linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.1) 50%);
+  background-size: 100% 100%, 100% 4px;
 }
 
 /* Canvas layers */
